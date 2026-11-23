@@ -3,6 +3,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 
 import { FREQS, Freq, PERIODS, PER_FN, Period, Settings, State, formatDate, money, reviewActive } from './budget';
 import { ACCENTS, SWATCHES, Swatch, ThemeContext, Theme } from './theme';
 import { Button, Field, Seg, Swatches, hair, num } from './ui';
+import { FREE_ITEMS, FREE_SECTIONS, usePremium } from './premium';
 
 export type ItemForm = { name: string; amount: string; freq: Freq };
 export type SectionForm = { name: string; type: 'in' | 'out'; split: number; color: Swatch };
@@ -92,6 +93,7 @@ function Body({ t, sheet, state, onChange, onSave, onDelete, onMove, onSettings,
             <Text style={{ fontSize: 13, color: t.muted }}>Next review {formatDate(state.review.due)}</Text>
           ) : null}
         </Field>
+        <PremiumField t={t} />
         <ImportField t={t} onImport={onImport} />
       </>
     );
@@ -193,6 +195,28 @@ function Body({ t, sheet, state, onChange, onSave, onDelete, onMove, onSettings,
       {sheet.id && <Button title="Add subheading" kind="ghost" onPress={() => onAddHeading(sheet.id as string)} />}
       {footer}
     </>
+  );
+}
+
+// Buy or restore Premium from Settings (buys straight from here; the App Store sheet shows on top).
+function PremiumField({ t }: { t: Theme }) {
+  const { locked, price, busy, error, buy, restore } = usePremium();
+  const [note, setNote] = useState('');
+  if (!locked) {
+    return (
+      <Field label="Premium">
+        <Text style={{ fontSize: 15, color: t.ink }}>Unlocked · unlimited sections and items</Text>
+      </Field>
+    );
+  }
+  return (
+    <Field label="Premium">
+      <Text style={{ fontSize: 14, color: t.muted }}>{`Unlimited sections and items (free: ${FREE_SECTIONS} sections, ${FREE_ITEMS} items each). One-off purchase.`}</Text>
+      <Button title={`Unlock Premium · ${price}`} onPress={buy} disabled={busy} />
+      {error ? <Text style={{ color: t.neg, fontSize: 14 }}>{error}</Text> : null}
+      <Button kind="ghost" title="Restore Purchases" onPress={async () => setNote((await restore()) ? '' : 'No purchases found for this Apple ID')} />
+      {note ? <Text style={{ color: t.muted, fontSize: 13 }}>{note}</Text> : null}
+    </Field>
   );
 }
 
