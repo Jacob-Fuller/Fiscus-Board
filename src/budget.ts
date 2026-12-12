@@ -25,10 +25,11 @@ export type Entry = Item | Heading;
 export type Section = { id: string; name: string; type: 'in' | 'out'; split: number; color: Swatch; items: Entry[] };
 export type Settings = { theme: 'system' | 'light' | 'dark'; accent: Swatch; period: Period; title: string };
 export type View = 'budget' | 'insights';
-export type Review = { on: boolean; due: number | null; last: number | null; checked: Record<string, 1> };
+/** `manual` marks a review started with Review now; it runs even when the 3-monthly review is off. */
+export type Review = { on: boolean; manual: boolean; due: number | null; last: number | null; checked: Record<string, 1> };
 export type State = { v: 3; settings: Settings; sections: Section[]; review: Review; ui: { view: View; hide: boolean } };
 
-export const DEFAULT_REVIEW: Review = { on: false, due: null, last: null, checked: {} };
+export const DEFAULT_REVIEW: Review = { on: false, manual: false, due: null, last: null, checked: {} };
 
 export const DEFAULT_SETTINGS: Settings = { theme: 'system', accent: 'brass', period: 'fortnight', title: 'Budget Board' };
 
@@ -95,6 +96,7 @@ export function normalise(raw: unknown): State {
     settings,
     review: {
       on: !!s.review?.on,
+      manual: !!s.review?.manual,
       due: typeof s.review?.due === 'number' ? s.review.due : null,
       last: typeof s.review?.last === 'number' ? s.review.last : null,
       checked: s.review?.checked && typeof s.review.checked === 'object' ? { ...s.review.checked } : {},
@@ -130,7 +132,7 @@ export function parseImport(text: string): State | null {
 
 /* quarterly review */
 export const allItems = (s: State) => s.sections.flatMap((sec) => sec.items.filter((e) => !isHeading(e)));
-export const reviewActive = (s: State, now = Date.now()) => s.review.on && s.review.due != null && now >= s.review.due && allItems(s).length > 0;
+export const reviewActive = (s: State, now = Date.now()) => (s.review.on || s.review.manual) && s.review.due != null && now >= s.review.due && allItems(s).length > 0;
 export function plus3Months(ms: number) {
   const d = new Date(ms);
   d.setMonth(d.getMonth() + 3);
@@ -141,16 +143,62 @@ export function formatDate(ms: number) {
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   return `${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()}`;
 }
-/** Ticks or unticks an item; when every item is ticked, the review completes and the next is set for 3 months on. */
+/** Ticks or unticks an item; when every item is ticked, the review completes and the next is set for 3 months on (if the 3-monthly review is on). */
 export function toggleReviewTick(s: State, id: string, now = Date.now()): State {
   const checked = { ...s.review.checked };
   if (checked[id]) delete checked[id];
   else checked[id] = 1;
   let review: Review = { ...s.review, checked };
-  if (reviewActive(s, now) && allItems(s).every((e) => checked[e.id])) review = { ...review, last: now, due: plus3Months(now), checked: {} };
+  if (reviewActive(s, now) && allItems(s).every((e) => checked[e.id])) review = { ...review, manual: false, last: now, due: s.review.on ? plus3Months(now) : null, checked: {} };
   return { ...s, review };
 }
 export function setReviewOn(s: State, on: boolean, now = Date.now()): State {
-  if (on && !s.review.on) return { ...s, review: { on: true, due: now, last: null, checked: {} } };
-  return { ...s, review: { ...s.review, on } };
+  if (on && !s.review.on) return { ...s, review: { on: true, manual: false, due: now, last: s.review.last, checked: {} } };
+  if (!on) return { ...s, review: { ...s.review, on: false, manual: false, due: null, checked: {} } };
+  return s;
+}
+/** Starts a review straight away, whether or not the 3-monthly review is on. */
+export function startReviewNow(s: State, now = Date.now()): State {
+  return { ...s, review: { ...s.review, manual: true, due: now, checked: {} } };
+}
+
+/* moving an item under a different section or subheading */
+export type Place = { key: string; label: string; secId: string; headingId: string | null };
+export const placeKey = (secId: string, headingId: string | null) => secId + ':' + (headingId ?? '');
+/** Every section and subheading of one type (expenses or income) an item can sit under. */
+export function places(s: State, type: 'in' | 'out'): Place[] {
+  const out: Place[] = [];
+  for (const sec of s.sections) {
+    if (sec.type !== type) continue;
+    out.push({ key: placeKey(sec.id, null), label: sec.name, secId: sec.id, headingId: null });
+    for (const e of sec.items) if (isHeading(e)) out.push({ key: placeKey(sec.id, e.id), label: sec.name + ' › ' + e.name, secId: sec.id, headingId: e.id });
+  }
+  return out;
+}
+/** Where an item currently sits: its section and the subheading above it, if any. */
+export function placeOf(sec: Section, id: string) {
+  let heading: string | null = null;
+  for (const e of sec.items) {
+    if (e.id === id) return placeKey(sec.id, heading);
+    if (isHeading(e)) heading = e.id;
+  }
+  return placeKey(sec.id, null);
+}
+/** Takes an item out of its section and puts it at the end of the group under the chosen section or subheading. */
+export function moveTo(s: State, rec: Entry, fromSecId: string, key: string): State {
+  const [secId, h] = key.split(':');
+  const headingId = h || null;
+  const sections = s.sections.map((x) => (x.id === fromSecId ? { ...x, items: x.items.filter((e) => e.id !== rec.id) } : x));
+  return {
+    ...s,
+    sections: sections.map((x) => {
+      if (x.id !== secId) return x;
+      const items = [...x.items];
+      let at = headingId ? items.findIndex((e) => e.id === headingId) + 1 : 0;
+      if (headingId && at === 0) at = items.length; // subheading gone: add at the end
+      while (at < items.length && !isHeading(items[at])) at++;
+      items.splice(at, 0, rec);
+      return { ...x, items };
+    }),
+  };
 }

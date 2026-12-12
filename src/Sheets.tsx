@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { FREQS, Freq, PERIODS, PER_FN, Period, Settings, State, formatDate, money, reviewActive } from './budget';
+import { FREQS, Freq, PERIODS, PER_FN, Period, Settings, State, allItems, formatDate, money, places, reviewActive } from './budget';
 import { ACCENTS, SWATCHES, Swatch, ThemeContext, Theme } from './theme';
-import { Button, Field, Seg, Swatches, hair, num } from './ui';
+import { Button, Field, Icon, Seg, Swatches, hair, num } from './ui';
 import { FREE_ITEMS, FREE_SECTIONS, usePremium } from './premium';
 
-export type ItemForm = { name: string; amount: string; freq: Freq };
+export type ItemForm = { name: string; amount: string; freq: Freq; place?: string };
 export type SectionForm = { name: string; type: 'in' | 'out'; split: number; color: Swatch };
 export type SheetState =
   | { kind: 'item'; secId: string; id: string | null; confirm: boolean; err?: string; data: ItemForm }
@@ -26,12 +26,13 @@ type Props = {
   onMove: (dir: -1 | 1) => void;
   onSettings: (patch: Partial<Settings>) => void;
   onReview: (on: boolean) => void;
+  onReviewNow: () => void;
   onAddHeading: (sectionId: string) => void;
   /** Replaces the budget with an exported one. Returns an error message, or null on success. */
   onImport: (text: string) => string | null;
 };
 
-export function Sheets({ theme: t, open, sheet, state, onChange, onClose, onDismissed, onSave, onDelete, onMove, onSettings, onReview, onAddHeading, onImport }: Props) {
+export function Sheets({ theme: t, open, sheet, state, onChange, onClose, onDismissed, onSave, onDelete, onMove, onSettings, onReview, onReviewNow, onAddHeading, onImport }: Props) {
   const title = !sheet
     ? ''
     : sheet.kind === 'settings'
@@ -60,7 +61,7 @@ export function Sheets({ theme: t, open, sheet, state, onChange, onClose, onDism
             </View>
           </View>
           <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
-            {sheet && <Body t={t} sheet={sheet} state={state} onChange={onChange} onSave={onSave} onDelete={onDelete} onMove={onMove} onSettings={onSettings} onReview={onReview} onAddHeading={onAddHeading} onImport={onImport} />}
+            {sheet && <Body t={t} sheet={sheet} state={state} onChange={onChange} onSave={onSave} onDelete={onDelete} onMove={onMove} onSettings={onSettings} onReview={onReview} onReviewNow={onReviewNow} onAddHeading={onAddHeading} onImport={onImport} />}
           </ScrollView>
         </View>
       </ThemeContext.Provider>
@@ -68,7 +69,7 @@ export function Sheets({ theme: t, open, sheet, state, onChange, onClose, onDism
   );
 }
 
-function Body({ t, sheet, state, onChange, onSave, onDelete, onMove, onSettings, onReview, onAddHeading, onImport }: { t: Theme; sheet: SheetState } & Pick<Props, 'state' | 'onChange' | 'onSave' | 'onDelete' | 'onMove' | 'onSettings' | 'onReview' | 'onAddHeading' | 'onImport'>) {
+function Body({ t, sheet, state, onChange, onSave, onDelete, onMove, onSettings, onReview, onReviewNow, onAddHeading, onImport }: { t: Theme; sheet: SheetState } & Pick<Props, 'state' | 'onChange' | 'onSave' | 'onDelete' | 'onMove' | 'onSettings' | 'onReview' | 'onReviewNow' | 'onAddHeading' | 'onImport'>) {
   const input = [styles.input, { backgroundColor: t.bg, borderColor: t.line, color: t.ink }];
 
   if (sheet.kind === 'settings') {
@@ -92,6 +93,7 @@ function Body({ t, sheet, state, onChange, onSave, onDelete, onMove, onSettings,
           {state.review.on && !reviewActive(state) && state.review.due ? (
             <Text style={{ fontSize: 13, color: t.muted }}>Next review {formatDate(state.review.due)}</Text>
           ) : null}
+          {!reviewActive(state) && allItems(state).length > 0 && <Button title="Review now" kind="ghost" onPress={onReviewNow} />}
         </Field>
         <PremiumField t={t} />
         <ImportField t={t} onImport={onImport} />
@@ -161,6 +163,7 @@ function Body({ t, sheet, state, onChange, onSave, onDelete, onMove, onSettings,
         <Field label="How often">
           <Seg<Freq> value={d.freq} options={FREQS} onChange={(freq) => set({ freq })} wrap />
         </Field>
+        {sheet.id && sec && d.place && <PlacePicker t={t} options={places(state, sec.type)} value={d.place} onChange={(place) => set({ place })} />}
         <Text style={[num, { fontSize: 14, color: t.muted }]}>
           {p.col} <Text style={{ color: t.ink, fontWeight: '600' }}>{money(pf)}</Text>
           {sec && sec.split > 1 ? (
@@ -195,6 +198,34 @@ function Body({ t, sheet, state, onChange, onSave, onDelete, onMove, onSettings,
       {sheet.id && <Button title="Add subheading" kind="ghost" onPress={() => onAddHeading(sheet.id as string)} />}
       {footer}
     </>
+  );
+}
+
+// The section or subheading an item sits under; picking another moves it there on Save.
+function PlacePicker({ t, options, value, onChange }: { t: Theme; options: { key: string; label: string }[]; value: string; onChange: (key: string) => void }) {
+  if (options.length < 2) return null;
+  return (
+    <Field label="Heading">
+      <View style={[styles.list, { backgroundColor: t.bg, borderColor: t.line }]}>
+        {options.map((o, i) => {
+          const on = o.key === value;
+          return (
+            <Pressable
+              key={o.key}
+              onPress={() => onChange(o.key)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: on }}
+              style={({ pressed }) => [styles.listRow, i > 0 && { borderTopWidth: hair, borderTopColor: t.line }, pressed && { backgroundColor: t.band }]}
+            >
+              <Text style={{ flex: 1, fontSize: 16, color: t.ink }} numberOfLines={1}>
+                {o.label}
+              </Text>
+              {on && <Icon.check color={t.accent} size={16} />}
+            </Pressable>
+          );
+        })}
+      </View>
+    </Field>
   );
 }
 
@@ -260,5 +291,7 @@ const styles = StyleSheet.create({
   bar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 15, borderBottomWidth: hair },
   barSide: { width: 80 },
   body: { padding: 20, gap: 20, paddingBottom: 48 },
+  list: { borderWidth: hair, borderRadius: 12, overflow: 'hidden' },
+  listRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 13 },
   input: { borderWidth: hair, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 13, fontSize: 17 },
 });

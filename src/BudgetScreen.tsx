@@ -195,7 +195,7 @@ function ReviewBanner({ state }: { state: State }) {
     return (
       <View style={box}>
         <View style={styles.reviewTop}>
-          <Text style={{ fontWeight: '600', fontSize: 15, color: t.ink }}>Quarterly review</Text>
+          <Text style={{ fontWeight: '600', fontSize: 15, color: t.ink }}>{state.review.manual ? 'Review' : 'Quarterly review'}</Text>
           <Text style={[num, { fontSize: 13.5, color: t.muted }]}>
             {n} of {items.length} checked
           </Text>

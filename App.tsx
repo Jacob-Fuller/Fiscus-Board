@@ -6,7 +6,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { BudgetScreen } from './src/BudgetScreen';
 import { InsightsScreen } from './src/InsightsScreen';
 import { SheetState, Sheets } from './src/Sheets';
-import { Entry, Item, Section, Settings, State, View as Tab, isHeading, parseImport, r2, setReviewOn, toggleReviewTick, uid } from './src/budget';
+import { Entry, Item, Section, Settings, State, View as Tab, isHeading, moveTo, parseImport, placeOf, r2, setReviewOn, startReviewNow, toggleReviewTick, uid } from './src/budget';
 import { flushState, loadState, saveState } from './src/storage';
 import { SWATCHES, ThemeContext, makeTheme } from './src/theme';
 import { Icon, IconButton, Logo, Seg } from './src/ui';
@@ -80,7 +80,7 @@ function Main({ state, update }: { state: State; update: (fn: (s: State) => Stat
     const e = findSection(state, secId)?.items.find((x) => x.id === id);
     if (!e) return;
     if (isHeading(e)) show({ kind: 'heading', secId, id, confirm: false, data: { name: e.name } });
-    else show({ kind: 'item', secId, id, confirm: false, data: { name: e.name, amount: String(e.amount), freq: e.freq } });
+    else show({ kind: 'item', secId, id, confirm: false, data: { name: e.name, amount: String(e.amount), freq: e.freq, place: placeOf(findSection(state, secId)!, id) } });
   };
   const addItem = (secId: string) => {
     const sec = findSection(state, secId);
@@ -123,6 +123,16 @@ function Main({ state, update }: { state: State; update: (fn: (s: State) => Stat
       const amount = parseFloat(sheet.data.amount.replace(',', '.'));
       if (!(amount > 0)) return setSheet({ ...sheet, err: 'Enter an amount above $0.' });
       rec = { id: sheet.id ?? uid(), name, amount: r2(amount), freq: sheet.data.freq } as Item;
+      const from = findSection(state, sheet.secId);
+      const place = sheet.data.place;
+      if (sheet.id && from && place && place !== placeOf(from, sheet.id)) {
+        const to = findSection(state, place.split(':')[0]);
+        if (premium.locked && to && to.id !== from.id && to.items.filter((e) => !isHeading(e)).length >= FREE_ITEMS)
+          return setSheet({ ...sheet, err: 'The free version has up to ' + FREE_ITEMS + ' items in each section.' });
+        const moved = rec;
+        update((s) => moveTo(s, moved, sheet.secId, place));
+        return close();
+      }
     } else {
       rec = { id: sheet.id ?? uid(), kind: 'heading', name };
     }
@@ -165,6 +175,11 @@ function Main({ state, update }: { state: State; update: (fn: (s: State) => Stat
   const toggleHide = () => update((s) => ({ ...s, ui: { ...s.ui, hide: !s.ui.hide } }));
   const tick = (id: string) => update((s) => toggleReviewTick(s, id));
   const setReview = (on: boolean) => update((s) => setReviewOn(s, on));
+  const reviewNow = () => {
+    update((s) => startReviewNow(s));
+    update((s) => ({ ...s, ui: { ...s.ui, view: 'budget' } }));
+    close();
+  };
   const importBudget = (text: string) => {
     const next = parseImport(text);
     if (!next) return "That text isn't a Budget Board backup. Copy it again and paste the whole thing.";
@@ -219,6 +234,7 @@ function Main({ state, update }: { state: State; update: (fn: (s: State) => Stat
         onMove={move}
         onSettings={setSettings}
         onReview={setReview}
+        onReviewNow={reviewNow}
         onAddHeading={addHeading}
         onImport={importBudget}
       />
